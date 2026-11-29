@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Tuple, Union
 from prometheus_client import (
     CollectorRegistry,
     Counter,
+    Gauge,
     Histogram,
     generate_latest,
 )
@@ -27,6 +28,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from src.monitoring.database import get_db_path, get_monitoring_stats
+from src.monitoring.pipeline_status import PipelineStatusCollector
 
 # Canonical latency buckets in seconds for sub-second inference calls
 LATENCY_BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5)
@@ -252,9 +254,30 @@ class MetricsContainer:
             registry=self.registry,
         )
 
+        # ─── Service readiness (set on every /metrics scrape) ─────────
+        self.service_ready = Gauge(
+            "energy_advisor_service_ready",
+            "1 when the model is loaded and the monitoring database is initialised, else 0.",
+            registry=self.registry,
+        )
+        self.model_loaded = Gauge(
+            "energy_advisor_model_loaded",
+            "1 when a model is loaded in the API process, else 0.",
+            registry=self.registry,
+        )
+
         # ─── Custom Monitoring Collector ──────────────────────────────
         self.collector = MonitoringMetricsCollector(db_path=self.db_path)
         self.registry.register(self.collector)
+
+        # ─── Pipeline status (data, validation, registry, deployment) ─
+        self.pipeline_collector = PipelineStatusCollector()
+        self.registry.register(self.pipeline_collector)
+
+    def set_readiness(self, model_loaded: bool, database_initialized: bool) -> None:
+        """Record the API's readiness state for the dashboard."""
+        self.model_loaded.set(1 if model_loaded else 0)
+        self.service_ready.set(1 if (model_loaded and database_initialized) else 0)
 
     def record_prediction(
         self,
