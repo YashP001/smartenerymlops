@@ -201,6 +201,8 @@ docker-compose ps
 
 For complete metrics definitions and PromQL queries, see the [Observability Guide](docs/observability_guide.md).
 
+For the end-to-end pipeline dashboard (data → validation → training → registry → deployment → monitoring), the new pipeline metrics, and the demo walkthrough, see the [Dashboard Guide](docs/dashboard_guide.md).
+
 ---
 
 ## 8. Automated Testing

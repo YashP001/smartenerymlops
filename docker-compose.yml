@@ -12,8 +12,16 @@ services:
       - MONITORING_DB_PATH=/app/data/monitoring/predictions.db
       - PYTHONUNBUFFERED=1
       - MLFLOW_DISABLE_AGENT_HINT=1
+      # Dashboard (Person 3): code revision shown in Grafana. Start with
+      #   GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d
+      - APP_GIT_COMMIT=${GIT_COMMIT:-unknown}
     volumes:
       - ./data/monitoring:/app/data/monitoring
+      # Dashboard (Person 3): read-only access to pipeline status files
+      #   reports/data_validation_report.json, reports/model_lifecycle.json,
+      #   Evidently drift HTML reports, and DVC dataset hashes (data/raw/*.dvc).
+      - ./reports:/app/reports:ro
+      - ./data/raw:/app/data/raw:ro
     networks:
       - energy_advisor_network
     healthcheck:
