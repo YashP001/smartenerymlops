@@ -23,7 +23,7 @@ import time
 import uuid
 from typing import Optional
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request, Response
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.predict import load_model, predict
@@ -512,6 +512,13 @@ def readiness_check():
 @app.get("/metrics")
 def metrics_endpoint():
     """Expose Prometheus metrics for operational observability scraping."""
+    try:
+        default_metrics.set_readiness(
+            model_loaded=get_active_model() is not None,
+            database_initialized=bool(getattr(app.state, "database_initialized", False)),
+        )
+    except Exception:
+        pass  # Readiness is best-effort; never break the metrics endpoint.
     payload = default_metrics.generate_payload()
     headers = {}
     try:
@@ -525,6 +532,66 @@ def metrics_endpoint():
         media_type="text/plain; version=0.0.4; charset=utf-8",
         headers=headers,
     )
+
+
+# ─── Evidently drift reports (linked from the Grafana dashboard) ───────
+
+def _drift_reports_root() -> str:
+    return os.path.realpath(
+        os.getenv("DRIFT_REPORTS_DIR")
+        or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "reports")
+    )
+
+
+def _list_drift_reports():
+    """Return Evidently HTML drift reports under the reports root, newest first."""
+    root = _drift_reports_root()
+    found = []
+    for dirpath, _dirs, files in os.walk(root):
+        for name in files:
+            if name.startswith("drift_report_") and name.endswith(".html"):
+                full = os.path.join(dirpath, name)
+                found.append((os.path.getmtime(full), os.path.relpath(full, root)))
+    return [rel for _mtime, rel in sorted(found, reverse=True)]
+
+
+@app.get("/reports/drift")
+def list_drift_reports():
+    """List available Evidently drift reports (newest first)."""
+    reports = _list_drift_reports()
+    return JSONResponse({
+        "count": len(reports),
+        "latest": "/reports/drift/latest" if reports else None,
+        "reports": [f"/reports/drift/file/{r}" for r in reports],
+    })
+
+
+@app.get("/reports/drift/latest")
+def latest_drift_report():
+    """Open the most recent Evidently drift report."""
+    reports = _list_drift_reports()
+    if not reports:
+        return HTMLResponse(
+            "<h2>No Evidently drift report yet</h2>"
+            "<p>Run a monitoring cycle with report generation enabled, then refresh.</p>",
+            status_code=404,
+        )
+    return FileResponse(os.path.join(_drift_reports_root(), reports[0]), media_type="text/html")
+
+
+@app.get("/reports/drift/file/{report_path:path}")
+def drift_report_file(report_path: str):
+    """Serve one Evidently drift report, restricted to the reports directory."""
+    root = _drift_reports_root()
+    full = os.path.realpath(os.path.join(root, report_path))
+    name = os.path.basename(full)
+    if (
+        not full.startswith(root + os.sep)
+        or not (name.startswith("drift_report_") and name.endswith(".html"))
+        or not os.path.isfile(full)
+    ):
+        raise HTTPException(status_code=404, detail="Report not found")
+    return FileResponse(full, media_type="text/html")
 
 
 @app.post("/predict", response_model=PredictionOutput)
